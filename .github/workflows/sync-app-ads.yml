@@ -1,0 +1,47 @@
+name: Sync app-ads.txt from the master copy
+
+# GitHub Pages cannot redirect, so this repo keeps its own copy of app-ads.txt.
+# The master copy is the merged file that mega-labs/hosting rebuilds daily at
+# 12:00 UTC from the per-account CAS files (the same file pablosoft.com
+# redirects to). This job runs an hour later, copies it, and commits it when it
+# differs; the push rebuilds the Pages site.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 13 * * *"
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download the master copy
+        env:
+          MASTER_URL: https://mobile-app-3238a.web.app/app-ads.txt
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 60 "$MASTER_URL" -o "$RUNNER_TEMP/app-ads.txt"
+          # An error page or an empty answer must never reach the site.
+          if ! grep -Eq '^cas\.ai,[[:space:]]*[^,]+,[[:space:]]*DIRECT' "$RUNNER_TEMP/app-ads.txt"; then
+            echo "::error::$MASTER_URL did not return an app-ads.txt (no cas.ai DIRECT line)"
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/app-ads.txt" app-ads.txt
+          echo "Downloaded $(wc -l < app-ads.txt) lines"
+
+      - name: Commit changes if any
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add app-ads.txt
+          if git diff --cached --quiet; then
+            echo "app-ads.txt is up to date"
+            exit 0
+          fi
+          git commit -m "chore: update app-ads.txt"
+          git push origin HEAD:${{ github.ref_name }}
